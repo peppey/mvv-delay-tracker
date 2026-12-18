@@ -1548,7 +1548,7 @@ def generate_plot(
 
     figure.text(
         0.5,
-        0.94,
+        0.975,
         "ÖPNV VERSPÄTUNGEN - MÜNCHEN 2026",
         ha="center",
         va="center",
@@ -1599,12 +1599,14 @@ def generate_plot(
         axis
     )
 
+    # Leave room above the axes for the top-station annotations,
+    # which must sit below the title.
     figure.tight_layout(
         rect=[
             0,
             0,
             1,
-            0.94
+            0.91
         ]
     )
 

@@ -23,6 +23,7 @@ LINE_COMPLETENESS_PLOT_PATH = Path(
     "docs/munich_trip_completeness_by_line.png"
 )
 LOCAL_TIMEZONE = "Europe/Berlin"
+COMPLETENESS_PLOT_START = date(2026, 10, 1)
 REPORT_COLUMNS = [
     "period_start",
     "period_end",
@@ -396,39 +397,45 @@ def save_completeness_report(
 def plot_completeness(
     report: pd.DataFrame,
     output_path: Path = COMPLETENESS_PLOT_PATH,
+    start_date: date | None = COMPLETENESS_PLOT_START,
 ) -> None:
     """Plot planned and observed Munich trips as lines and an area."""
     output_path.parent.mkdir(parents=True, exist_ok=True)
     figure, axis = plt.subplots(figsize=(11, 6))
     figure.patch.set_facecolor("#FFFFFF")
     axis.set_facecolor("#FFFFFF")
+    report = report.copy()
+    report["period_start"] = pd.to_datetime(report["period_start"])
+    if start_date is not None:
+        report = report[
+            report["period_start"] >= pd.Timestamp(start_date)
+        ].reset_index(drop=True)
     if report.empty:
         axis.text(0.5, 0.5, "Keine Realtime-Daten vorhanden", ha="center")
         axis.set_axis_off()
     else:
-        report = report.copy()
-        report["period_start"] = pd.to_datetime(report["period_start"])
         x = list(range(len(report)))
         planned = report["planned_trips"]
-        observed = report["observed_trips"]
-        observed_with_delay = report["observed_trips_with_delay"]
+        observed_with_delay = pd.to_numeric(
+            report["observed_trips_with_delay"], errors="coerce"
+        )
         axis.fill_between(x, planned, color="#B2DFDB", alpha=0.55)
+        axis.fill_between(x, observed_with_delay, color="#E57373", alpha=0.35)
         axis.plot(
-            x, planned, marker="o", linewidth=2.4,
+            x, planned, linewidth=2.4,
             label="Geplante Trips", color="#00695C",
         )
         axis.plot(
-            x, observed, marker="o", linewidth=2.2,
-            label="Trips im Feed (inkl. NaN-Delay)", color="#1976D2",
+            x, observed_with_delay, linewidth=2.2,
+            label="Trips im Echtzeitfeed", color="#8B0000",
         )
-        axis.plot(
-            x, observed_with_delay, marker="o", linewidth=2.2,
-            label="Trips im Feed (mit Delay)", color="#8B0000",
-        )
-        axis.set_xticks(x)
-        axis.set_xticklabels(
-            report["period_start"].dt.strftime("%d.%m.%Y"),
-        )
+        max_labels = 8
+        step = max(1, -(-len(x) // max_labels))
+        # Anchor ticks at the newest date so it is always labelled.
+        tick_positions = x[::-1][::step][::-1]
+        labels = report["period_start"].dt.strftime("%d.%m.%Y")
+        axis.set_xticks(tick_positions)
+        axis.set_xticklabels(labels.iloc[tick_positions])
         axis.set_ylabel("Anzahl Fahrten")
         axis.set_title(
             "VOLLSTÄNDIGKEIT DER MÜNCHNER FAHRTEN - REALTIME-FEED",
