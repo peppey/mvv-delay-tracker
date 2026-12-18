@@ -19,7 +19,9 @@ The dataset is documented and saved in
 
 ![Delay comparison by transport mode](docs/delay_comparison.png)
 
-![Delay comparison by line](docs/line_comparison.png)
+![Delay distribution by transport mode](docs/delay_distribution.png)
+
+![Punctuality by transport mode](docs/punctuality.png)
 
 
 ![Delay comparison by time and day of the week](docs/delay_heatmap.png)

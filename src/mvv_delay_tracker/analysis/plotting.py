@@ -946,100 +946,250 @@ def create_delay_comparison_plot(
     plt.close(figure)
 
 
-def create_line_comparison_plot(
+TRANSPORT_MODE_ORDER = ["S-Bahn", "U-Bahn", "Tram", "Bus"]
+TRANSPORT_MODE_COLORS = {
+    "S-Bahn": "#00695C",
+    "U-Bahn": "#1976D2",
+    "Tram": "#00897B",
+    "Bus": "#4C956C",
+}
+PUNCTUALITY_THRESHOLD_MINUTES = 6
+
+
+def _delay_minutes_by_transport_mode(
     delay_df: pd.DataFrame,
-    output_path: str = "docs/line_comparison.png",
     line_column: str = "line",
     lines_path: str = "data/static/munich_lines.csv",
-    number_of_lines: int = 15,
-) -> None:
-    """Create a horizontal plot of the lines with the highest median delay."""
+) -> pd.DataFrame:
+    """Return delays in minutes (early departures as 0) with transport mode."""
 
     lines_df = pd.read_csv(lines_path, dtype={"line": str})
     line_modes = lines_df.set_index("line")["mode"]
 
-    line_delay_df = delay_df.copy()
-    line_delay_df["transport_mode"] = (
-        line_delay_df[line_column].astype(str).str.strip().map(line_modes)
+    mode_delay_df = delay_df[[line_column, "departure_delay"]].copy()
+    mode_delay_df["transport_mode"] = (
+        mode_delay_df[line_column].astype(str).str.strip().map(line_modes)
     )
-    line_delay_df["transport_mode"] = line_delay_df[
-        "transport_mode"
-    ].fillna(line_delay_df[line_column].map(classify_transport_mode))
-    line_delay_df = line_delay_df.dropna(
-        subset=[line_column, "transport_mode", "departure_delay"]
-    )
-    line_delay_df["delay_minutes"] = (
-        line_delay_df["departure_delay"] / 60
+    mode_delay_df["delay_minutes"] = (
+        pd.to_numeric(mode_delay_df["departure_delay"], errors="coerce") / 60
     ).clip(lower=0)
-
-    line_statistics = (
-        line_delay_df
-        .groupby([line_column, "transport_mode"], as_index=False)
-        .agg(
-            median_delay=("delay_minutes", "median"),
-            number_of_observations=("delay_minutes", "size"),
-        )
-        .sort_values("median_delay", ascending=False)
-        .head(number_of_lines)
-        .sort_values("median_delay")
+    mode_delay_df = mode_delay_df.dropna(
+        subset=["transport_mode", "delay_minutes"]
     )
+    return mode_delay_df[
+        mode_delay_df["transport_mode"].isin(TRANSPORT_MODE_ORDER)
+    ]
 
-    mode_colors = {
-        "S-Bahn": "#00695C",
-        "U-Bahn": "#1976D2",
-        "Tram": "#00897B",
-        "Bus": "#4C956C",
-        "Tram/Bus": "#90A4AE",
-    }
 
-    figure, axis = plt.subplots(figsize=(11, 8))
+def calculate_punctuality_by_transport_mode(
+    delay_df: pd.DataFrame,
+    line_column: str = "line",
+    lines_path: str = "data/static/munich_lines.csv",
+    threshold_minutes: float = PUNCTUALITY_THRESHOLD_MINUTES,
+) -> pd.DataFrame:
+    """Share of departures below ``threshold_minutes`` delay per mode."""
+
+    mode_delay_df = _delay_minutes_by_transport_mode(
+        delay_df, line_column=line_column, lines_path=lines_path
+    )
+    mode_delay_df["punctual"] = (
+        mode_delay_df["delay_minutes"] < threshold_minutes
+    )
+    result = (
+        mode_delay_df
+        .groupby("transport_mode")
+        .agg(
+            punctual_percent=("punctual", "mean"),
+            number_of_observations=("punctual", "size"),
+        )
+        .reindex(TRANSPORT_MODE_ORDER)
+        .reset_index()
+    )
+    result["punctual_percent"] *= 100
+    result["unpunctual_percent"] = 100 - result["punctual_percent"]
+    return result
+
+
+def create_delay_distribution_plot(
+    delay_df: pd.DataFrame,
+    output_path: str = "docs/delay_distribution.png",
+    line_column: str = "line",
+    lines_path: str = "data/static/munich_lines.csv",
+) -> None:
+    """Create a violin plot of the delay distribution per transport mode."""
+
+    mode_delay_df = _delay_minutes_by_transport_mode(
+        delay_df, line_column=line_column, lines_path=lines_path
+    )
+    modes = [
+        mode
+        for mode in TRANSPORT_MODE_ORDER
+        if (mode_delay_df["transport_mode"] == mode).any()
+    ]
+    distributions = [
+        mode_delay_df.loc[
+            mode_delay_df["transport_mode"] == mode, "delay_minutes"
+        ]
+        for mode in modes
+    ]
+    # Rare extreme delays (up to hours) would flatten the violin shapes.
+    trimmed_distributions = [
+        distribution[distribution <= distribution.quantile(0.99)]
+        for distribution in distributions
+    ]
+
+    figure, axis = plt.subplots(figsize=(10, 6))
     figure.patch.set_facecolor("#FFFFFF")
     axis.set_facecolor("#FFFFFF")
 
-    line_labels = line_statistics[line_column].astype(str).where(
-        ~line_statistics["transport_mode"].isin(["Tram", "Bus"]),
-        line_statistics["transport_mode"] + " "
-        + line_statistics[line_column].astype(str),
-    )
+    if not modes:
+        axis.text(0.5, 0.5, "Keine Verspätungsdaten vorhanden", ha="center")
+        axis.set_axis_off()
+    else:
+        positions = list(range(1, len(modes) + 1))
+        violins = axis.violinplot(
+            trimmed_distributions,
+            positions=positions,
+            widths=0.75,
+            showextrema=False,
+            showmedians=True,
+            quantiles=[[0.25, 0.75]] * len(modes),
+        )
+        for body, mode in zip(violins["bodies"], modes):
+            body.set_facecolor(TRANSPORT_MODE_COLORS[mode])
+            body.set_edgecolor(TRANSPORT_MODE_COLORS[mode])
+            body.set_alpha(0.75)
+        violins["cmedians"].set_color("#263238")
+        violins["cmedians"].set_linewidth(2)
+        violins["cquantiles"].set_color("#263238")
+        violins["cquantiles"].set_linewidth(1)
+        violins["cquantiles"].set_linestyle("--")
+        axis.set_xticks(positions)
+        axis.set_xticklabels(modes)
 
-    bars = axis.barh(
-        line_labels,
-        line_statistics["median_delay"],
-        color=line_statistics["transport_mode"].map(mode_colors),
-        height=0.62,
-    )
+        upper_value = max(
+            distribution.max() for distribution in trimmed_distributions
+        )
+        for position, distribution in zip(positions, distributions):
+            axis.text(
+                position,
+                upper_value * 1.03 + 0.1,
+                f"Median {distribution.median():.1f} min\n"
+                f"n={len(distribution):,}",
+                ha="center",
+                va="bottom",
+                color="#546E7A",
+                fontsize=10,
+            )
+        axis.set_ylim(0, upper_value * 1.2 + 0.5)
 
     axis.set_title(
-        "MEDIANE VERSPÄTUNG NACH LINIE - MÜNCHEN 2026",
+        "VERTEILUNG DER VERSPÄTUNGEN NACH VERKEHRSMITTEL - MÜNCHEN 2026",
         fontsize=14,
         fontweight="bold",
         color="#263238",
         pad=22,
     )
-    axis.set_xlabel("Mediane Verspätung [Minuten]", color="#546E7A")
+    axis.set_ylabel("Verspätung [Minuten]", color="#546E7A")
     axis.tick_params(axis="both", colors="#546E7A")
     axis.spines[["top", "right", "left"]].set_visible(False)
     axis.spines["bottom"].set_color("#CFD8DC")
-    axis.grid(axis="x", color="#E0E6ED", linewidth=0.8)
+    axis.grid(axis="y", color="#E0E6ED", linewidth=0.8)
     axis.set_axisbelow(True)
-
-    maximum_delay = line_statistics["median_delay"].max()
-    axis.set_xlim(0, max(1, maximum_delay * 1.3))
-
-    for bar, (_, line) in zip(bars, line_statistics.iterrows()):
-        axis.text(
-            bar.get_width() + maximum_delay * 0.02,
-            bar.get_y() + bar.get_height() / 2,
-            f'{line["median_delay"]:.1f} min · n={line["number_of_observations"]:,}',
-            va="center",
-            color="#546E7A",
-            fontsize=10,
-        )
 
     figure.text(
         0.5,
         0.015,
+        "Durchgezogene Linie: Median · Gestrichelt: mittlere 50 % · "
+        "Obere 1 % ausgeblendet · Verfrühungen als 0 min · "
         "n = Anzahl erfasster Haltestellenbesuche",
+        ha="center",
+        va="center",
+        fontsize=9,
+        color="#90A4AE",
+    )
+
+    figure.tight_layout(rect=[0, 0.04, 1, 1])
+    figure.savefig(
+        output_path,
+        dpi=120,
+        bbox_inches="tight",
+        facecolor=figure.get_facecolor(),
+    )
+    plt.close(figure)
+
+
+def create_punctuality_plot(
+    delay_df: pd.DataFrame,
+    output_path: str = "docs/punctuality.png",
+    line_column: str = "line",
+    lines_path: str = "data/static/munich_lines.csv",
+) -> None:
+    """Create 100 % stacked bars of punctual vs. delayed departures."""
+
+    punctuality = calculate_punctuality_by_transport_mode(
+        delay_df, line_column=line_column, lines_path=lines_path
+    ).dropna(subset=["punctual_percent"])
+
+    figure, axis = plt.subplots(figsize=(10, 6))
+    figure.patch.set_facecolor("#FFFFFF")
+    axis.set_facecolor("#FFFFFF")
+
+    modes = punctuality["transport_mode"]
+    punctual_bars = axis.bar(
+        modes,
+        punctuality["punctual_percent"],
+        color="#00695C",
+        width=0.58,
+        label=f"Pünktlich (< {PUNCTUALITY_THRESHOLD_MINUTES} min)",
+    )
+    unpunctual_bars = axis.bar(
+        modes,
+        punctuality["unpunctual_percent"],
+        bottom=punctuality["punctual_percent"],
+        color="#8B0000",
+        width=0.58,
+        label=f"Unpünktlich (≥ {PUNCTUALITY_THRESHOLD_MINUTES} min)",
+    )
+
+    for bars in (punctual_bars, unpunctual_bars):
+        for bar in bars:
+            height = bar.get_height()
+            axis.text(
+                bar.get_x() + bar.get_width() / 2,
+                bar.get_y() + height / 2,
+                f"{height:.1f} %",
+                ha="center",
+                va="center",
+                color="#FFFFFF",
+                fontsize=11,
+                fontweight="bold",
+            )
+
+    axis.set_title(
+        "PÜNKTLICHKEIT NACH VERKEHRSMITTEL - MÜNCHEN 2026",
+        fontsize=14,
+        fontweight="bold",
+        color="#263238",
+        pad=22,
+    )
+    axis.set_ylabel("Anteil der Abfahrten [%]", color="#546E7A")
+    axis.set_ylim(0, 100)
+    axis.tick_params(axis="both", colors="#546E7A")
+    axis.spines[["top", "right", "left"]].set_visible(False)
+    axis.spines["bottom"].set_color("#CFD8DC")
+    axis.legend(
+        frameon=False,
+        loc="upper center",
+        bbox_to_anchor=(0.5, -0.08),
+        ncol=2,
+    )
+
+    figure.text(
+        0.5,
+        0.015,
+        f"Pünktlich: weniger als {PUNCTUALITY_THRESHOLD_MINUTES} Minuten "
+        "Verspätung · Basis: erfasste Haltestellenbesuche",
         ha="center",
         va="center",
         fontsize=9,
@@ -1449,7 +1599,8 @@ def generate_plot(
     map_output_path: str = "docs/munich_delays.png",
     statistics_output_path: str = "docs/munich_delay_statistics.png",
     comparison_output_path: str = "docs/delay_comparison.png",
-    line_comparison_output_path: str = "docs/line_comparison.png",
+    distribution_output_path: str = "docs/delay_distribution.png",
+    punctuality_output_path: str = "docs/punctuality.png",
     heatmap_output_path: str = "docs/delay_heatmap.png",
     line_column: str = "line",
 ) -> None:
@@ -1634,9 +1785,16 @@ def generate_plot(
         lines_path=lines_path,
     )
 
-    create_line_comparison_plot(
+    create_delay_distribution_plot(
         delay_df,
-        output_path=line_comparison_output_path,
+        output_path=distribution_output_path,
+        line_column=line_column,
+        lines_path=lines_path,
+    )
+
+    create_punctuality_plot(
+        delay_df,
+        output_path=punctuality_output_path,
         line_column=line_column,
         lines_path=lines_path,
     )

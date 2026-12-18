@@ -27,7 +27,8 @@ REALTIME_FILES = [
     "docs/munich_delay_statistics.png",
     "docs/munich_delays.png",
     "docs/delay_comparison.png",
-    "docs/line_comparison.png",
+    "docs/delay_distribution.png",
+    "docs/punctuality.png",
     "docs/delay_heatmap.png",
     "README.md",
 ]

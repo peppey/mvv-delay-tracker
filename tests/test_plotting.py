@@ -1,11 +1,13 @@
 import pandas as pd
 
 from mvv_delay_tracker.analysis.plotting import (
+    calculate_punctuality_by_transport_mode,
     calculate_transport_mode_delays,
     classify_transport_mode,
     create_delay_comparison_plot,
+    create_delay_distribution_plot,
     create_delay_heatmap,
-    create_line_comparison_plot,
+    create_punctuality_plot,
     filter_munich_lines,
 )
 
@@ -67,14 +69,45 @@ def test_create_delay_comparison_plot(tmp_path):
     assert output_path.stat().st_size > 0
 
 
-def test_create_line_comparison_plot(tmp_path):
+def test_create_delay_distribution_plot(tmp_path):
     delay_df = pd.DataFrame({
         "line": ["S1", "S1", "U1", "18", "18"],
         "departure_delay": [60, 180, 120, 60, 240],
     })
-    output_path = tmp_path / "line_comparison.png"
+    output_path = tmp_path / "delay_distribution.png"
 
-    create_line_comparison_plot(delay_df, str(output_path))
+    create_delay_distribution_plot(delay_df, str(output_path))
+
+    assert output_path.exists()
+    assert output_path.stat().st_size > 0
+
+
+def test_calculate_punctuality_uses_six_minute_threshold(tmp_path):
+    lines_path = tmp_path / "munich_lines.csv"
+    lines_path.write_text("line,mode\nS1,S-Bahn\nU1,U-Bahn\n")
+    delay_df = pd.DataFrame({
+        "line": ["S1", "S1", "S1", "S1", "U1"],
+        "departure_delay": [-120, 359, 360, 600, None],
+    })
+
+    result = calculate_punctuality_by_transport_mode(
+        delay_df, lines_path=str(lines_path)
+    ).set_index("transport_mode")
+
+    assert result.loc["S-Bahn", "punctual_percent"] == 50.0
+    assert result.loc["S-Bahn", "unpunctual_percent"] == 50.0
+    assert result.loc["S-Bahn", "number_of_observations"] == 4
+    assert pd.isna(result.loc["U-Bahn", "punctual_percent"])
+
+
+def test_create_punctuality_plot(tmp_path):
+    delay_df = pd.DataFrame({
+        "line": ["S1", "U1", "18", "X30"],
+        "departure_delay": [60, 400, 120, 900],
+    })
+    output_path = tmp_path / "punctuality.png"
+
+    create_punctuality_plot(delay_df, str(output_path))
 
     assert output_path.exists()
     assert output_path.stat().st_size > 0
