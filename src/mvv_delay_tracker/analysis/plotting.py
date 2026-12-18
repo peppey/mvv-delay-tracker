@@ -691,12 +691,12 @@ def calculate_delay_statistics(
         )
 
     # --------------------------------------------------------
-    # Percentage delayed more than the punctuality threshold
+    # Percentage delayed at least the punctuality threshold
     # --------------------------------------------------------
 
     percentage_over_threshold = (
         (
-            df["delay_minutes"] > PUNCTUALITY_THRESHOLD_MINUTES
+            df["delay_minutes"] >= PUNCTUALITY_THRESHOLD_MINUTES
         ).mean()
         * 100
     )
@@ -1250,15 +1250,22 @@ def create_punctuality_plot(
     plt.close(figure)
 
 
-def create_delay_heatmap(
+def calculate_delay_heatmap_values(
     delay_df: pd.DataFrame,
-    output_path: str = "docs/delay_heatmap.png",
-) -> None:
-    """Create a weekday-by-hour heatmap of average departure delays."""
+) -> tuple[pd.DataFrame, int]:
+    """
+    Calculate the median departure delay per weekday and hour.
+
+    Each trip contributes one value per cell (the median delay of its
+    stop visits in that hour), so trips with many stops do not
+    dominate a cell. Returns the 7x24 values and the number of trips.
+    """
 
     required_columns = [
         "observation_timestamp",
         "departure_delay",
+        "trip_id",
+        "start_date",
     ]
     missing_columns = [
         column
@@ -1287,6 +1294,43 @@ def create_delay_heatmap(
         "observation_timestamp"
     ].dt.hour
 
+    trip_delays = (
+        heatmap_df
+        .groupby(
+            ["trip_id", "start_date", "weekday", "hour"],
+            as_index=False,
+        )["delay_minutes"]
+        .median()
+    )
+
+    heatmap_values = (
+        trip_delays
+        .pivot_table(
+            index="weekday",
+            columns="hour",
+            values="delay_minutes",
+            aggfunc="median",
+        )
+        .reindex(index=range(7), columns=range(24))
+    )
+
+    number_of_trips = len(
+        trip_delays[["trip_id", "start_date"]].drop_duplicates()
+    )
+
+    return heatmap_values, number_of_trips
+
+
+def create_delay_heatmap(
+    delay_df: pd.DataFrame,
+    output_path: str = "docs/delay_heatmap.png",
+) -> None:
+    """Create a weekday-by-hour heatmap of median trip delays."""
+
+    heatmap_values, number_of_trips = calculate_delay_heatmap_values(
+        delay_df
+    )
+
     weekday_order = [
         "Montag",
         "Dienstag",
@@ -1296,16 +1340,6 @@ def create_delay_heatmap(
         "Samstag",
         "Sonntag",
     ]
-    heatmap_values = (
-        heatmap_df
-        .pivot_table(
-            index="weekday",
-            columns="hour",
-            values="delay_minutes",
-            aggfunc="mean",
-        )
-        .reindex(index=range(7), columns=range(24))
-    )
 
     delay_colormap = LinearSegmentedColormap.from_list(
         "delay_green_blue_red",
@@ -1314,8 +1348,6 @@ def create_delay_heatmap(
     maximum_delay = heatmap_values.max().max()
     if pd.isna(maximum_delay):
         maximum_delay = 1.0
-
-    number_of_observations = len(heatmap_df)
 
     figure, axis = plt.subplots(figsize=(15, 6.5))
     figure.patch.set_facecolor("#FFFFFF")
@@ -1341,7 +1373,7 @@ def create_delay_heatmap(
     axis.set_ylabel("Wochentag", color="#546E7A")
     axis.tick_params(axis="both", colors="#546E7A")
     axis.set_title(
-        "DURCHSCHNITTLICHE VERSPÄTUNG NACH WOCHENTAG UND UHRZEIT",
+        "MEDIAN DER VERSPÄTUNG NACH WOCHENTAG UND UHRZEIT",
         fontsize=14,
         fontweight="bold",
         color="#263238",
@@ -1350,14 +1382,13 @@ def create_delay_heatmap(
     axis.spines[:].set_visible(False)
 
     colorbar = figure.colorbar(image, ax=axis, pad=0.02)
-    colorbar.set_label("Durchschnittliche Verspätung [Minuten]")
+    colorbar.set_label("Median-Verspätung pro Fahrt [Minuten]")
     colorbar.ax.tick_params(colors="#546E7A")
 
     figure.text(
         0.5,
         0.015,
-        f"Leere Felder: keine Beobachtungen · Datenbasis: "
-        f"{number_of_observations:,} erfasste Haltestellenbesuche",
+        f"Datenbasis: {number_of_trips:,} erfasste Fahrten",
         ha="center",
         va="center",
         fontsize=9,
@@ -1583,7 +1614,7 @@ def create_delay_statistics_plot(
     add_kpi(
         0.27,
         0.20,
-        f"ABFAHRTEN > {PUNCTUALITY_THRESHOLD_MINUTES} MIN VERSPÄTET",
+        f"ABFAHRTEN ≥ {PUNCTUALITY_THRESHOLD_MINUTES} MIN VERSPÄTET",
         (
             f'{statistics["percentage_over_threshold"]:.1f} %'
         ),

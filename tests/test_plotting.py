@@ -2,6 +2,7 @@ import pandas as pd
 
 from mvv_delay_tracker.analysis.plotting import (
     calculate_average_station_delay,
+    calculate_delay_heatmap_values,
     calculate_delay_statistics,
     calculate_punctuality_by_transport_mode,
     calculate_transport_mode_delays,
@@ -149,6 +150,8 @@ def test_create_delay_heatmap(tmp_path):
             "2026-09-08 17:00:00",
         ],
         "departure_delay": [60, 180],
+        "trip_id": ["trip_1", "trip_2"],
+        "start_date": ["20260907", "20260908"],
     })
     output_path = tmp_path / "delay_heatmap.png"
 
@@ -156,6 +159,28 @@ def test_create_delay_heatmap(tmp_path):
 
     assert output_path.exists()
     assert output_path.stat().st_size > 0
+
+
+def test_calculate_delay_heatmap_values_uses_median_per_trip():
+    # Sunday 02:00: one trip with many delayed stops, two punctual trips.
+    delay_df = pd.DataFrame({
+        "observation_timestamp": ["2026-10-04 02:10:00"] * 7,
+        "departure_delay": [1200, 1200, 1200, 1200, 1200, 60, 120],
+        "trip_id": [
+            "night_bus", "night_bus", "night_bus", "night_bus",
+            "night_bus", "trip_2", "trip_3",
+        ],
+        "start_date": ["20261003"] * 7,
+    })
+
+    heatmap_values, number_of_trips = calculate_delay_heatmap_values(
+        delay_df
+    )
+
+    assert number_of_trips == 3
+    assert heatmap_values.loc[6, 2] == 2.0
+    assert heatmap_values.shape == (7, 24)
+    assert heatmap_values.drop(index=6).isna().all().all()
 
 
 def test_filter_from_start_date_drops_earlier_observations():
