@@ -1,3 +1,5 @@
+Not continued because no reliable public datasource could be found.
+
 # MVV and MVG Delay Tracker
 
 This project is creating a publicly available dataset of MVV and MVG delays per station by running a cron job regularly to examine the real-time data feed and compare it with the scheduled timetables.
