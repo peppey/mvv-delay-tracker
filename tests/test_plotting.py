@@ -2,6 +2,7 @@ import pandas as pd
 
 from mvv_delay_tracker.analysis.plotting import (
     calculate_average_station_delay,
+    calculate_delay_statistics,
     calculate_punctuality_by_transport_mode,
     calculate_transport_mode_delays,
     classify_transport_mode,
@@ -9,6 +10,7 @@ from mvv_delay_tracker.analysis.plotting import (
     create_delay_distribution_plot,
     create_delay_heatmap,
     create_punctuality_plot,
+    filter_from_start_date,
     filter_munich_lines,
     filter_munich_stops,
 )
@@ -154,3 +156,31 @@ def test_create_delay_heatmap(tmp_path):
 
     assert output_path.exists()
     assert output_path.stat().st_size > 0
+
+
+def test_filter_from_start_date_drops_earlier_observations():
+    delay_df = pd.DataFrame({
+        "observation_timestamp": [
+            "2026-09-30 21:59:00+00:00",
+            "2026-09-30 22:00:00+00:00",
+        ],
+    })
+
+    result = filter_from_start_date(delay_df, pd.Timestamp("2026-10-01"))
+
+    assert list(result.index) == [1]
+
+
+def test_delay_statistics_require_minimum_observations_for_top_line_and_station():
+    delay_df = pd.DataFrame({
+        "line": ["U1"] * 20 + ["X99"] * 5,
+        "stop_name": ["Marienplatz"] * 20 + ["Kleinhalt"] * 5,
+        "departure_delay": [60] * 20 + [1800] * 5,
+        "observation_timestamp": ["2026-10-01 08:00:00"] * 25,
+    })
+
+    result = calculate_delay_statistics(delay_df)
+
+    assert result["most_delayed_line"] == "U1"
+    assert result["most_delayed_station"] == "Marienplatz"
+    assert result["most_delayed_station_observations"] == 20

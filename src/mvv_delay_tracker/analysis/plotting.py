@@ -14,6 +14,9 @@ from mvv_delay_tracker.realtime.data_update import load_existing_realtime_data
 
 
 LOCAL_TIMEZONE = ZoneInfo("Europe/Berlin")
+MINIMUM_STATION_OBSERVATIONS = 20
+DATA_START_DATE = pd.Timestamp("2026-10-01")
+DATA_PERIOD_LABEL = "Okt & Nov 2026"
 
 
 def _to_local_naive(series: pd.Series) -> pd.Series:
@@ -132,6 +135,18 @@ def filter_munich_lines(
     return delay_df.loc[keep_mask].copy()
 
 
+def filter_from_start_date(
+    delay_df: pd.DataFrame,
+    start_date: pd.Timestamp = DATA_START_DATE,
+) -> pd.DataFrame:
+    """Keep observations recorded on or after ``start_date`` (local time)."""
+
+    observation_times = _to_local_naive(delay_df["observation_timestamp"])
+    keep_mask = observation_times >= start_date
+
+    return delay_df.loc[keep_mask].copy()
+
+
 def filter_munich_stops(
     delay_df: pd.DataFrame,
     stops_path: str = "data/static/munich_stops.csv",
@@ -180,8 +195,11 @@ def calculate_average_station_delay(
         .groupby(
             "stop_name",
             as_index=False
-        )["delay_minutes"]
-        .mean()
+        )
+        .agg(
+            delay_minutes=("delay_minutes", "mean"),
+            number_of_observations=("delay_minutes", "size"),
+        )
     )
 
     return station_delay
@@ -622,19 +640,21 @@ def calculate_delay_statistics(
         .groupby(
             line_column
         )["delay_minutes"]
-        .mean()
-        .sort_values(
-            ascending=False
-        )
+        .agg(["mean", "size"])
+    )
+    line_statistics = line_statistics[
+        line_statistics["size"] >= MINIMUM_STATION_OBSERVATIONS
+    ].sort_values(
+        "mean",
+        ascending=False
     )
 
-    most_delayed_line = (
-        line_statistics.index[0]
-    )
-
-    most_delayed_line_delay = (
-        line_statistics.iloc[0]
-    )
+    if line_statistics.empty:
+        most_delayed_line = "–"
+        most_delayed_line_delay = float("nan")
+    else:
+        most_delayed_line = line_statistics.index[0]
+        most_delayed_line_delay = line_statistics["mean"].iloc[0]
 
     # --------------------------------------------------------
     # Most delayed station
@@ -650,27 +670,33 @@ def calculate_delay_statistics(
         .groupby(
             "stop_name"
         )["delay_minutes"]
-        .mean()
-        .sort_values(
-            ascending=False
+        .agg(["mean", "size"])
+    )
+    station_statistics = station_statistics[
+        station_statistics["size"] >= MINIMUM_STATION_OBSERVATIONS
+    ].sort_values(
+        "mean",
+        ascending=False
+    )
+
+    if station_statistics.empty:
+        most_delayed_station = "–"
+        most_delayed_station_delay = float("nan")
+        most_delayed_station_observations = 0
+    else:
+        most_delayed_station = station_statistics.index[0]
+        most_delayed_station_delay = station_statistics["mean"].iloc[0]
+        most_delayed_station_observations = int(
+            station_statistics["size"].iloc[0]
         )
-    )
-
-    most_delayed_station = (
-        station_statistics.index[0]
-    )
-
-    most_delayed_station_delay = (
-        station_statistics.iloc[0]
-    )
 
     # --------------------------------------------------------
-    # Percentage delayed more than 5 minutes
+    # Percentage delayed more than the punctuality threshold
     # --------------------------------------------------------
 
-    percentage_over_5_minutes = (
+    percentage_over_threshold = (
         (
-            df["delay_minutes"] > 5
+            df["delay_minutes"] > PUNCTUALITY_THRESHOLD_MINUTES
         ).mean()
         * 100
     )
@@ -789,8 +815,11 @@ def calculate_delay_statistics(
         "most_delayed_station_delay":
             most_delayed_station_delay,
 
-        "percentage_over_5_minutes":
-            percentage_over_5_minutes,
+        "most_delayed_station_observations":
+            most_delayed_station_observations,
+
+        "percentage_over_threshold":
+            percentage_over_threshold,
 
         "percentage_skipped_stops":
             percentage_skipped_stops,
@@ -1504,7 +1533,7 @@ def create_delay_statistics_plot(
     add_kpi(
         0.73,
         0.72,
-        "VERSPÄTETSTE LINIE",
+        "VERSPÄTETSTE LINIE*",
         (
             f'{statistics["most_delayed_line"]}'
         ),
@@ -1523,12 +1552,13 @@ def create_delay_statistics_plot(
     add_kpi(
         0.27,
         0.46,
-        "VERSPÄTETSTE STATION",
+        "VERSPÄTETSTE STATION*",
         (
             f'{statistics["most_delayed_station"]}'
         ),
         (
-            f'Ø {statistics["most_delayed_station_delay"]:.1f} min'
+            f'Ø {statistics["most_delayed_station_delay"]:.1f} min · '
+            f'n={statistics["most_delayed_station_observations"]:,}'
         ),
         accent_color="#00897B",
         value_size=21
@@ -1553,9 +1583,9 @@ def create_delay_statistics_plot(
     add_kpi(
         0.27,
         0.20,
-        "ABFAHRTEN > 5 MIN VERSPÄTET",
+        f"ABFAHRTEN > {PUNCTUALITY_THRESHOLD_MINUTES} MIN VERSPÄTET",
         (
-            f'{statistics["percentage_over_5_minutes"]:.1f} %'
+            f'{statistics["percentage_over_threshold"]:.1f} %'
         ),
         "aller erfassten Abfahrten",
         accent_color="#00897B",
@@ -1580,8 +1610,20 @@ def create_delay_statistics_plot(
 
     figure.text(
         0.5,
+        0.06,
+        f"* nur Linien bzw. Haltestellen mit mindestens "
+        f"{MINIMUM_STATION_OBSERVATIONS} erfassten Abfahrten",
+        ha="center",
+        va="center",
+        fontsize=9,
+        color="#90A4AE"
+    )
+
+    figure.text(
+        0.5,
         0.035,
-        f'Datenbasis: {statistics["number_of_trips"]:,} Fahrten seit dem 11.9.2026',
+        f'Datenbasis: {statistics["number_of_trips"]:,} Fahrten '
+        f'({DATA_PERIOD_LABEL})',
         ha="center",
         va="center",
         fontsize=9,
@@ -1643,6 +1685,12 @@ def generate_plot(
         delay_df
     )
 
+    delay_df = filter_from_start_date(
+        delay_df
+    )
+
+    number_of_rows_after_date_filter = len(delay_df)
+
     delay_df = filter_munich_lines(
         delay_df,
         lines_path=lines_path,
@@ -1659,6 +1707,11 @@ def generate_plot(
     print(
         f"Originale Beobachtungen: "
         f"{original_number_of_rows:,}"
+    )
+
+    print(
+        f"Beobachtungen ab {DATA_START_DATE:%d.%m.%Y}: "
+        f"{number_of_rows_after_date_filter:,}"
     )
 
     print(
@@ -1716,6 +1769,11 @@ def generate_plot(
         station_delay
     )
 
+    station_delay = station_delay[
+        station_delay["number_of_observations"]
+        >= MINIMUM_STATION_OBSERVATIONS
+    ]
+
     # ========================================================
     # Create Munich map
     # ========================================================
@@ -1738,7 +1796,9 @@ def generate_plot(
     figure.text(
         0.02,
         0.5,
-        f'Datenbasis: {statistics["number_of_trips"]:,} Fahrten seit dem 11.9.26',
+        f'Datenbasis: {station_delay["number_of_observations"].sum():,} '
+        f'Haltestellenbesuche ({DATA_PERIOD_LABEL}) · nur Haltestellen mit '
+        f'mind. {MINIMUM_STATION_OBSERVATIONS} erfassten Abfahrten',
         ha="center",
         va="center",
         fontsize=9,
