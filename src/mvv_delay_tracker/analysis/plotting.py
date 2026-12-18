@@ -132,6 +132,24 @@ def filter_munich_lines(
     return delay_df.loc[keep_mask].copy()
 
 
+def filter_munich_stops(
+    delay_df: pd.DataFrame,
+    stops_path: str = "data/static/munich_stops.csv",
+) -> pd.DataFrame:
+    """Keep observations at stops listed in the Munich stops file.
+
+    Matching is done by stop_name because the realtime feed uses
+    different stop IDs than the static GTFS data.
+    """
+
+    stop_names = set(
+        pd.read_csv(stops_path, usecols=["stop_name"])["stop_name"].dropna()
+    )
+    keep_mask = delay_df["stop_name"].isin(stop_names)
+
+    return delay_df.loc[keep_mask].copy()
+
+
 # ============================================================
 # STATION DELAYS
 # ============================================================
@@ -142,31 +160,28 @@ def calculate_average_station_delay(
     """
     Calculate average departure delay for each station.
 
-    Stations are grouped only by stop_name.
+    Stations are grouped only by stop_name. Negative delays are set to
+    0 before averaging, consistent with the statistics report.
     """
 
-    station_delay = (
-        delay_df
-        .dropna(
-            subset=[
-                "departure_delay",
-                "stop_name"
-            ]
-        )
-        .groupby(
-            "stop_name",
-            as_index=False
-        )["departure_delay"]
-        .mean()
-    )
+    station_delay = delay_df.dropna(
+        subset=[
+            "departure_delay",
+            "stop_name"
+        ]
+    ).copy()
 
     station_delay["delay_minutes"] = (
         station_delay["departure_delay"] / 60
-    )
+    ).clip(lower=0)
 
-    station_delay["delay_minutes"] = (
-        station_delay["delay_minutes"]
-        .clip(lower=0)
+    station_delay = (
+        station_delay
+        .groupby(
+            "stop_name",
+            as_index=False
+        )["delay_minutes"]
+        .mean()
     )
 
     return station_delay
@@ -1634,6 +1649,13 @@ def generate_plot(
         line_column=line_column,
     )
 
+    number_of_rows_after_line_filter = len(delay_df)
+
+    delay_df = filter_munich_stops(
+        delay_df,
+        stops_path=stops_path,
+    )
+
     print(
         f"Originale Beobachtungen: "
         f"{original_number_of_rows:,}"
@@ -1641,6 +1663,11 @@ def generate_plot(
 
     print(
         f"Beobachtungen nach Linienfilter: "
+        f"{number_of_rows_after_line_filter:,}"
+    )
+
+    print(
+        f"Beobachtungen nach Haltestellenfilter: "
         f"{len(delay_df):,}"
     )
 

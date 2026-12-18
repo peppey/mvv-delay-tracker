@@ -1,6 +1,7 @@
 import pandas as pd
 
 from mvv_delay_tracker.analysis.plotting import (
+    calculate_average_station_delay,
     calculate_punctuality_by_transport_mode,
     calculate_transport_mode_delays,
     classify_transport_mode,
@@ -9,6 +10,7 @@ from mvv_delay_tracker.analysis.plotting import (
     create_delay_heatmap,
     create_punctuality_plot,
     filter_munich_lines,
+    filter_munich_stops,
 )
 
 
@@ -55,6 +57,31 @@ def test_filter_munich_lines(tmp_path):
 
     assert list(result["line"]) == ["S6", "U3", "18"]
 
+
+
+def test_filter_munich_stops_keeps_only_listed_stop_names(tmp_path):
+    stops_path = tmp_path / "munich_stops.csv"
+    stops_path.write_text("stop_id,stop_name\na1,Marienplatz\na2,Ostbahnhof\n")
+    delay_df = pd.DataFrame({
+        "stop_id": ["x", "y", "z"],
+        "stop_name": ["Marienplatz", "Mammendorf", "Ostbahnhof"],
+        "departure_delay": [60, 600, 120],
+    })
+
+    result = filter_munich_stops(delay_df, str(stops_path))
+
+    assert list(result["stop_name"]) == ["Marienplatz", "Ostbahnhof"]
+
+
+def test_calculate_average_station_delay_clips_before_averaging():
+    delay_df = pd.DataFrame({
+        "stop_name": ["Marienplatz", "Marienplatz"],
+        "departure_delay": [-600, 240],
+    })
+
+    result = calculate_average_station_delay(delay_df)
+
+    assert result.loc[0, "delay_minutes"] == 2.0
 
 def test_create_delay_comparison_plot(tmp_path):
     delay_df = pd.DataFrame({
